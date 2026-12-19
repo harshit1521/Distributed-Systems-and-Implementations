@@ -1,37 +1,56 @@
 package main
 
-import "time"
+import (
+	"fmt"
+	"sync"
+	"time"
+)
 
 type TokenBucket struct {
-    size       int
-    capacity   int
-    expiry     time.Duration
-    createdAt  time.Time
+    tokens      float64
+    capacity    float64
+    lastRefill  time.Time
+    refillRate  float64
+    mu          sync.Mutex
 }
 
-func NewTokenBucket(size int, expiry time.Duration) *TokenBucket {
+func NewTokenBucket(capacity float64, refillRate float64) *TokenBucket {
+    if capacity <= 0 || refillRate <= 0 {
+        panic("capacity and refillRate must be greater than 0")
+    }
     return &TokenBucket{
-        size:      size,
-        capacity:  size,
-        expiry:    expiry,
-        createdAt: time.Now(),
+        tokens:     capacity,
+        capacity:   capacity,
+        lastRefill: time.Now(),
+        refillRate: refillRate,
     }
 }
 
-func (tb *TokenBucket) CheckTokens() bool {
+func (tb *TokenBucket) refill(now time.Time) {
 
-    // Check if bucket has expired
-    if time.Since(tb.createdAt) >= tb.expiry {
-        tb.size = tb.capacity
-        tb.createdAt = time.Now()
+    elapsed := now.Sub(tb.lastRefill).Seconds()
+
+    if elapsed > 0 {
+        tb.tokens = min(tb.capacity, tb.tokens+(elapsed*tb.refillRate))
+        tb.lastRefill = now
     }
-
-    // Check token availability
-    if tb.size > 0 {
-        tb.size--
-        return true
-    }
-
-    return false
 }
 
+func (tb *TokenBucket) Allow(tokensNeeded float64) bool {
+	tb.mu.Lock()
+	defer tb.mu.Unlock()
+
+	tb.refill(time.Now())
+	if tb.tokens >= tokensNeeded {
+		tb.tokens -= tokensNeeded
+		return true
+	}
+	return false
+}
+
+func main() {
+	tb := NewTokenBucket(5, 1) // burst of 5, +1 token/sec
+	for i := 1; i <= 7; i++ {
+		fmt.Printf("req %d: %v\n", i, tb.Allow(1))
+	}
+}
